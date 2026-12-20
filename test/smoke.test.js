@@ -47,7 +47,7 @@ const bootstrap = `(function(){ 'use strict';\n` + appJs + `
   renameCat, reorderCats, addCat, addRec, toggleRec, delRec, normalize, cloudRestore,
   addStock, setStock, delStock, openRecEdit, cancelRecEdit, setRecDraft, clearRecDraftEnd, saveRecEdit,
   openBudgetEdit, closeBudgetEdit, chBudEditYm, setBudDraftTotal, setBudDraftCat, saveBudgetEdit, budgetForYm,
-  applyRecurring, buildCsv, catsOf, inputCatsOf, sumBy, entriesOfYm, shiftYm, clampDateInYm, todayIso, cloudBackup, save, toggleLegacyView, ymInView,
+  applyRecurring, buildCsv, catsOf, inputCatsOf, sumBy, entriesOfYm, shiftYm, clampDateInYm, todayIso, cloudBackup, save, toggleLegacyView, ymInView, setSecOpening,
 };})()`;
 eval(bootstrap);
 const A = globalThis.__api;
@@ -59,11 +59,12 @@ const ym = today.slice(0, 7);
 
 // 1) 初期状態
 assert.strictEqual(A.store.entries.length, 0, 'エントリ0件');
-assert.strictEqual(A.catsOf('exp').length, 13, '支出カテゴリ13件');
-assert.strictEqual(A.catsOf('inc').length, 8, '収入カテゴリ8件');
+assert.strictEqual(A.catsOf('exp').length, 14, '支出カテゴリ14件（13＋証券口座へ入金）');
+assert.strictEqual(A.catsOf('inc').length, 9, '収入カテゴリ9件（8＋証券口座から出金）');
+assert(A.catsOf('exp').some(c => c.id === 'e_sec' && c.sec === 'in') && A.catsOf('inc').some(c => c.id === 'i_sec' && c.sec === 'out'), '証券口座の入金・出金カテゴリ（固定id）');
 assert(A.catsOf('exp').some(c => c.name === 'ふるさと納税'), 'ふるさと納税あり');
 assert(A.catsOf('inc').some(c => c.name === 'メルカリ'), 'メルカリあり');
-console.log('OK 初期カテゴリ（支出13・収入8）');
+console.log('OK 初期カテゴリ（支出14・収入9。証券口座の入金/出金を含む）');
 
 // 2) 支出入力: 食費 ¥1,200
 const food = A.catsOf('exp').find(c => c.name === '食費');
@@ -754,7 +755,7 @@ console.log('OK カレンダー由来の編集は更新/取消後にカレンダ
     assert.strictEqual(A.store.recurring[1].isBonus, false, 'チェックなしは通常扱い');
     console.log('OK 固定費・固定収入のボーナス扱い');
 
-    // 21) レポートの株式・NISA（取引と無関係の参考金額メモ。合計のみ＋表示）
+    // 21) レポートの証券口座: 評価額の内訳行（旧「株式・NISA」）
     const entriesBefore = A.store.entries.length;
     elements.stockName = makeEl('stockName'); elements.stockAmount = makeEl('stockAmount');
     elements.stockName.value = 'NISA つみたて'; elements.stockAmount.value = '1200000'; A.addStock();
@@ -763,20 +764,22 @@ console.log('OK カレンダー由来の編集は更新/取消後にカレンダ
     assert.strictEqual(A.store.entries.length, entriesBefore, '取引には影響しない');
     A.go('report');
     let rh = elements.main.innerHTML;
-    assert(rh.includes('株式・NISA'), 'レポートに株式・NISA欄');
-    assert(rh.includes('+¥1,500,000'), '合計を＋表示');
+    const valTotal = () => (elements.main.innerHTML.match(/評価額 合計<\/span><b class="num">([^<]*)/) || [])[1];
+    assert(rh.includes('>証券口座</h2>'), 'レポートに証券口座欄');
+    assert.strictEqual(valTotal(), '¥1,500,000', '評価額の合計');
     A.setRepMode('year');
-    assert(elements.main.innerHTML.includes('+¥1,500,000'), '年間でも同じ合計');
+    assert.strictEqual(valTotal(), '¥1,500,000', '年間でも同じ合計');
     A.setRepMode('month');
     A.setStock(A.store.stocks[1].id, 'amount', '500000');
-    assert(elements.main.innerHTML.includes('+¥1,700,000'), '金額編集で合計更新');
+    assert.strictEqual(valTotal(), '¥1,700,000', '金額編集で合計更新');
+    assert.strictEqual(A.store.sec.valueDate, today, '評価額の更新日を記録');
     A.delStock(A.store.stocks[0].id);
-    assert(elements.main.innerHTML.includes('+¥500,000'), '削除で合計更新');
+    assert.strictEqual(valTotal(), '¥500,000', '削除で合計更新');
     A.go('input'); A.go('cal');
-    assert(!elements.main.innerHTML.includes('株式・NISA'), 'カレンダーには出ない');
+    assert(!elements.main.innerHTML.includes('>証券口座</h2>'), 'カレンダーには出ない');
     const back = A.normalize(JSON.parse(JSON.stringify(A.store)));
     assert.strictEqual(back.stocks[0].amount, 500000, 'JSON往復でstocks保持');
-    console.log('OK レポートの株式・NISA');
+    console.log('OK レポートの証券口座（評価額の行の追加・編集・削除）');
 
     // 22) 登録済み固定費の期間変更・同名の複数登録（家賃15万→来月から12万）
     A.store = A.normalize({ version: 1, categories: savedStore.categories, entries: [], budgets: {}, recurring: [] });
@@ -969,7 +972,7 @@ console.log('OK カレンダー由来の編集は更新/取消後にカレンダ
       A.go('report');
       const h = elements.main.innerHTML;
       assert(h.includes('33,333') && !h.includes('110,000') && !h.includes('60,000'), '参照モードのレポートは2025年分のみ（11,111+22,222）');
-      assert(!h.includes('>株式・NISA</h2>') && !h.includes('500,000'), '参照モードでは株式・NISA（現在の参考金額）を出さない');
+      assert(!h.includes('>証券口座</h2>') && !h.includes('500,000'), '参照モードでは証券口座（2026年からの累計・現在の評価額）を出さない');
       A.chRep(1);
       assert.strictEqual(A.state.repYear, 2025, '参照モードでは2026年へ行かない');
       A.go('cal'); A.chCalYm(1);
@@ -988,6 +991,58 @@ console.log('OK カレンダー由来の編集は更新/取消後にカレンダ
       A.store = savedS;
     }
     console.log('OK 2025年以前データ参照モード（全タブ切替・期間制限・新規入力不可・解除）');
+
+    // 28) 証券口座: 既存記録の移行（一度だけ・固定id・ボーナス扱い維持）＋期首＋入金−出金＝記録上の残高、評価額との差＝損益
+    {
+      const savedS = A.store;
+      const base = A.normalize({ version: 1, categories: savedS.categories.filter(c => !c.sec), budgets: {}, recurring: [], entries: [] });
+      const cats = base.categories.filter(c => !c.sec);   // 旧データ（証券口座カテゴリなし）を再現
+      const other = cats.find(c => c.name === 'その他' && c.kind === 'exp'), inv = cats.find(c => c.name === '投資' && c.kind === 'inc'), foodC = cats.find(c => c.name === '食費');
+      const old = { version: 1, categories: cats, budgets: {},
+        recurring: [{ id: 'r1', catId: other.id, amount: 100000, memo: '新NISA積立', day: 9, startDate: '2026-06-09', endDate: null, isBonus: true, lastApplied: null }],
+        entries: [
+          { id: 'x0', date: '2025-08-26', catId: inv.id, amount: 430000, memo: 'sbi利確' },
+          { id: 'x1', date: '2026-01-09', catId: other.id, amount: 100000, memo: '新NISA積立', isBonus: true },
+          { id: 'x2', date: '2026-02-09', catId: other.id, amount: 100000, memo: '新NISA積立', isBonus: true },
+          { id: 'x3', date: '2026-06-10', catId: inv.id, amount: 235000, memo: 'NISA解約', isBonus: true },
+          { id: 'x4', date: '2026-07-29', catId: other.id, amount: 100000, memo: '株買うのにsbiに入れた', isBonus: true },
+          { id: 'x5', date: '2026-07-30', catId: other.id, amount: 5000, memo: '雑費' },
+          { id: 'x6', date: '2026-08-01', catId: foodC.id, amount: 3000, memo: 'NISA積立の話をしながらランチ' },
+        ],
+        stocks: [{ id: 's1', name: 'NISA', amount: 300000 }, { id: 's2', name: 'コカ・コーラ', amount: 450000 }] };
+      A.store = A.normalize(JSON.parse(JSON.stringify(old)));
+      const by = id => A.store.entries.find(e => e.id === id);
+      assert(['x1', 'x2', 'x4'].every(id => by(id).catId === 'e_sec'), 'NISA積立・株用の入金 → 証券口座へ入金');
+      assert(['x0', 'x3'].every(id => by(id).catId === 'i_sec'), 'NISA解約・SBI利確 → 証券口座から出金（2025年分も）');
+      assert(by('x5').catId === other.id, '関係ない「その他」はそのまま');
+      assert(by('x6').catId === foodC.id, '食費など対象外のカテゴリはメモが似ていても移さない');
+      assert(by('x1').isBonus && by('x3').isBonus, 'ボーナス扱いはそのまま（現金の残りが分かるように）');
+      assert.strictEqual(A.store.recurring[0].catId, 'e_sec', '固定費の新NISA積立も移行');
+      assert(A.store.secMigrated, '移行済みフラグ');
+      // 移行は一度だけ（以後「その他」にNISA積立と書いても勝手に移さない）
+      A.store.entries.push({ id: 'x7', date: '2026-08-02', catId: other.id, amount: 1, memo: '新NISA積立', isBonus: false });
+      A.store = A.normalize(JSON.parse(JSON.stringify(A.store)));
+      assert.strictEqual(A.store.entries.find(e => e.id === 'x7').catId, other.id, '移行は一度だけ');
+      A.store.entries = A.store.entries.filter(e => e.id !== 'x7');
+      // 別端末で移行しても同じ結果（固定id）
+      const again = A.normalize(JSON.parse(JSON.stringify(old)));
+      assert.deepStrictEqual(again.entries.map(e => e.catId), A.store.entries.map(e => e.catId), 'どの端末で移行しても同じid');
+      // 集計: 期首0 + 入金30万(2026年のみ) − 出金23.5万 = 6.5万。評価額75万 → 損益 +68.5万
+      A.go('report');
+      let h = elements.main.innerHTML;
+      assert(h.includes('+¥300,000') && h.includes('-¥235,000') && h.includes('¥65,000'), '入金・出金は2026年分のみ集計し記録上の残高を算出');
+      assert(h.includes('+¥685,000'), '損益＝評価額−記録上の残高');
+      A.setSecOpening('100000');
+      h = elements.main.innerHTML;
+      assert(h.includes('¥165,000') && h.includes('+¥585,000'), '期首残高を入れると残高・損益に反映');
+      assert(h.includes('証券口座（評価額）'), '合計ブロックに証券口座（評価額）');
+      // ボーナス収支には入金・出金がそのまま入る（現金の残りを表す）
+      A.setRepMode('year'); A.state.repYear = 2026; A.render();
+      h = elements.main.innerHTML;
+      assert(h.includes('証券口座へ入金'), 'ボーナスの支出内訳に証券口座へ入金');
+      A.store = savedS;
+    }
+    console.log('OK 証券口座（既存記録の移行・期首＋入金−出金・評価額・損益・ボーナス扱い維持）');
   }
 
   console.log('\n=== 全項目 PASS ===');

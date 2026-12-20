@@ -298,7 +298,7 @@ table.cal td .ci { color: var(--inc); }
 /* 2025年以前データ参照モードの帯（全タブ上部） */
 .legacy-banner { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; font-weight: 600; color: var(--accent); border: 1px solid var(--accent); border-radius: 10px; padding: 6px 10px; margin-bottom: 10px; flex-shrink: 0; }
 .legacy-banner button { padding: 4px 10px; font-size: 12px; }
-/* レポートの株式・NISA（参考金額メモ） */
+/* レポートの証券口座（期首＋入金−出金・評価額・損益） */
 .stocktotal { display: flex; justify-content: space-between; align-items: baseline; padding: 4px 2px 8px; font-size: 14px; color: var(--ink-2); }
 .stocktotal b { font-size: 20px; }
 .exrow input.stamt { width: 110px; text-align: right; flex-shrink: 0; }
@@ -329,6 +329,16 @@ const DEFAULT_CAT_ICONS = {
   '給料': '💰', 'ポイント利用': '🅿️', '賞与': '🎉', '投資': '📈', '臨時収入': '💴', 'メルカリ': '📦',
 };
 
+// 証券口座（NISA・特定口座をまとめた括り）への入金・出金の専用カテゴリ。
+// idは固定（どの端末で移行しても同じidになり、クラウド同期で食い違わない）。sec: 'in'=入金 / 'out'=出金
+const SEC_CATS = [
+  { id: 'e_sec', name: '証券口座へ入金', kind: 'exp', icon: '📈', color: '#1c5cab', sec: 'in' },
+  { id: 'i_sec', name: '証券口座から出金', kind: 'inc', icon: '📈', color: '#0e7d57', sec: 'out' },
+];
+// 既存記録の移行対象（メモで判定。一度だけ実行）
+const SEC_MEMO_IN = /NISA積立|株買うのにsbiに入れた/i;
+const SEC_MEMO_OUT = /NISA解約|sbi利確/i;
+const SEC_START = '2026-01-01';   // 証券口座の集計開始日（この日時点の残高＝期首を手入力）
 function defaultCategories() {
   const cats = [];
   DEFAULT_EXP.forEach((name, i) => cats.push({ id: 'e' + i, name, kind: 'exp', color: COLOR_POOL[i % COLOR_POOL.length] }));
@@ -353,8 +363,32 @@ function loadStore() {
 function normalize(s) {
   if (!s.budgets) s.budgets = {};
   if (!s.recurring) s.recurring = [];
-  // 株式・NISA（レポート専用の参考金額メモ。取引とは無関係）: 旧データには無いので空で補完
+  // 証券口座の評価額の内訳（銘柄・口座ごとの手入力。旧名「株式・NISA」）: 旧データには無いので空で補完
   if (!Array.isArray(s.stocks)) s.stocks = [];
+  // 証券口座: 期首残高（2026-01-01時点）と評価額の更新日。評価額の内訳は stocks の各行
+  if (!s.sec || typeof s.sec !== 'object') s.sec = { opening: 0, valueDate: null };
+  s.sec.opening = Math.round(Number(s.sec.opening) || 0);
+  if (!('valueDate' in s.sec)) s.sec.valueDate = null;
+  for (const def of SEC_CATS) {
+    let c = s.categories.find(x => x.id === def.id);
+    if (!c) s.categories.push(c = Object.assign({}, def));
+    c.kind = def.kind; c.sec = def.sec;
+  }
+  // 一度だけ: NISA積立・株用の入金（支出）と NISA解約・SBI利確（収入）を証券口座カテゴリへ移す。ボーナス扱いはそのまま
+  if (!s.secMigrated) {
+    // 移行元は実際に使っていた「その他（支出）」「投資・その他（収入）」だけ（食費等にメモが似た記録があっても動かさない）
+    const catOf = id => s.categories.find(x => x.id === id) || {};
+    const fromIn = id => { const c = catOf(id); return c.kind === 'exp' && c.name === 'その他'; };
+    const fromOut = id => { const c = catOf(id); return c.kind === 'inc' && (c.name === '投資' || c.name === 'その他'); };
+    for (const e of s.entries) {
+      if (fromIn(e.catId) && SEC_MEMO_IN.test(e.memo || '')) e.catId = 'e_sec';
+      else if (fromOut(e.catId) && SEC_MEMO_OUT.test(e.memo || '')) e.catId = 'i_sec';
+    }
+    for (const r of s.recurring) {
+      if (fromIn(r.catId) && SEC_MEMO_IN.test(r.memo || '')) r.catId = 'e_sec';
+    }
+    s.secMigrated = true;
+  }
   if (!s.version) s.version = 1;
   // 予算: 旧形式（catId→金額の単一マップ）→ 新形式（'YYYY-MM'→{total,cats}の月別スナップショット）へ移行
   {
@@ -993,59 +1027,92 @@ function renderReport(main) {
     html += `<h2 class="repblock-h">ボーナス</h2>
   <div class="card">${reportUnitHtml(bonusAll, kind, mode)}</div>`;
   }
-  if (!legacyView) html += stocksHtml();   // 株式・NISAは現在の参考金額なので通常モードだけ
+  if (!legacyView) html += stocksHtml();   // 証券口座は2026年からの累計・現在の評価額なので通常モードだけ
 
   main.innerHTML = html;
 }
-// 合計: 通常の収支＋ボーナスの収支＋株式・NISAの合計。通常・ボーナスは表示中の期間、株式・NISAは期間に関係なく同じ値
+// 合計: 通常の収支＋ボーナスの収支＋証券口座の評価額。通常・ボーナスは表示中の期間、証券口座は期間に関係なく同じ値
 function grandTotalHtml(normalAll, bonusAll) {
   const n = sumBy(normalAll).net, b = sumBy(bonusAll).net, s = legacyView ? 0 : stocksTotal();
+  // 証券口座は評価額（現在の時価）。入金はボーナス等の支出として既に引かれているので、資産として足し戻す形になる
   const t = n + b + s;
   const sy = v => `${v < 0 ? '-' : '+'}${yen(Math.abs(v))}`;
   const row = (label, v) => `<div class="rep-row"><span>${label}</span><span class="amt ${v < 0 ? 'amt-exp' : 'amt-inc'}">${sy(v)}</span></div>`;
   return `<h2 class="repblock-h">合計</h2>
   <div class="card">
     <div class="stocktotal"><span>合計</span><b class="num ${t < 0 ? 'amt-exp' : 'amt-inc'}">${sy(t)}</b></div>
-    ${row('通常（収支）', n)}${row('ボーナス（収支）', b)}${legacyView ? '' : row('株式・NISA', s)}
+    ${row('通常（収支）', n)}${row('ボーナス（収支）', b)}${legacyView ? '' : row('証券口座（評価額）', s)}
   </div>`;
 }
-// 株式・NISA: 名称と参考金額を1行ずつ書くだけのメモ。取引・期間（月/年）とは無関係で、合計だけを＋表示する
+// 証券口座: 期首残高（2026-01-01時点・手入力）＋入金−出金（専用カテゴリの記録を自動集計）＝記録上の残高。
+// 評価額は証券アプリの金額を銘柄・口座ごとに書き写す（stocksの各行）。損益＝評価額−記録上の残高
+// （解約時の利益・損失は受取額をそのまま「証券口座から出金」に付ければ、この差に自動で含まれる）
 function stocksTotal() { return store.stocks.reduce((a, s) => a + (Number(s.amount) || 0), 0); }
+function secFlows() {
+  const today = todayIso();
+  let inn = 0, out = 0;
+  for (const e of store.entries) {
+    if (e.date < SEC_START || e.date > today) continue;
+    const c = catById(e.catId);
+    if (!c || !c.sec) continue;
+    if (c.sec === 'in') inn += e.amount; else out += e.amount;
+  }
+  const book = store.sec.opening + inn - out;
+  const value = stocksTotal();
+  return { opening: store.sec.opening, inn, out, book, value, pl: value - book };
+}
 function stocksHtml() {
-  const t = stocksTotal();
-  return `<h2 class="repblock-h">株式・NISA</h2>
+  const f = secFlows();
+  const sy = v => `${v < 0 ? '-' : '+'}${yen(Math.abs(v))}`;
+  const line = (label, v, cls) => `<div class="rep-row"><span>${label}</span><span class="amt ${cls || ''}">${v}</span></div>`;
+  return `<h2 class="repblock-h">証券口座</h2>
   <div class="card">
-    <div class="stocktotal"><span>合計</span><b class="num ${t < 0 ? 'amt-exp' : 'amt-inc'}">${t < 0 ? '-' : '+'}${yen(Math.abs(t))}</b></div>` +
+    <div class="rep-row"><span>2026年1月1日時点の残高</span>
+      <input type="number" class="stamt" inputmode="numeric" style="margin-left:auto" value="${f.opening}" onchange="setSecOpening(this.value)"></div>
+    ${line('＋入金（2026年〜今日）', '+' + yen(f.inn))}
+    ${line('−出金（2026年〜今日）', '-' + yen(f.out))}
+    ${line('＝記録上の残高', yen(f.book))}
+    <div class="catsec">評価額（証券アプリの金額を書き写す）${store.sec.valueDate ? `　更新: ${store.sec.valueDate}` : ''}</div>` +
     store.stocks.map(s => `<div class="exrow">
       <input type="text" class="nm" value="${esc(s.name)}" placeholder="名称" onchange="setStock('${s.id}', 'name', this.value)">
       <input type="number" class="stamt" inputmode="numeric" value="${Number(s.amount) || 0}" onchange="setStock('${s.id}', 'amount', this.value)">
       <button class="danger" onclick="delStock('${s.id}')">削除</button>
     </div>`).join('') + `
     <div class="addrow">
-      <input type="text" id="stockName" placeholder="名称（NISA つみたて など）" style="flex:1">
-      <input type="number" id="stockAmount" inputmode="numeric" placeholder="参考金額" style="width:110px">
+      <input type="text" id="stockName" placeholder="名称（NISA・コカ・コーラ など）" style="flex:1">
+      <input type="number" id="stockAmount" inputmode="numeric" placeholder="評価額" style="width:110px">
       <button class="primary" onclick="addStock()">追加</button>
     </div>
-    <div class="hint">入力・カレンダーの記録とは関係ない参考メモです。月間/年間の切替にかかわらず同じ内容が表示されます。</div>
+    <div class="stocktotal"><span>評価額 合計</span><b class="num">${yen(f.value)}</b></div>
+    <div class="stocktotal"><span>損益（評価額−記録上の残高）</span><b class="num ${f.pl < 0 ? 'amt-exp' : 'amt-inc'}">${sy(f.pl)}</b></div>
+    <div class="hint">入金・出金は「証券口座へ入金」「証券口座から出金」カテゴリの記録を自動で集計します（月間/年間の切替に関係なく2026年1月1日からの累計）。解約・売却したときは受け取った金額をそのまま「証券口座から出金」で付ければ、利益・損失は上の損益に自動で含まれます。損益が証券アプリの損益と大きく違うときは、入金・出金の記録漏れの可能性があります。</div>
   </div>`;
+}
+function setSecOpening(v) {
+  const a = Math.round(Number(v));
+  if (!isFinite(a)) return;
+  store.sec.opening = a;
+  save(); render();
 }
 function addStock() {
   const name = document.getElementById('stockName').value.trim();
   const amount = Math.round(Number(document.getElementById('stockAmount').value));
   if (!name || !isFinite(amount)) { alert('名称と金額を入力してください'); return; }
   store.stocks.push({ id: newId('s'), name, amount });
+  store.sec.valueDate = todayIso();
   save(); render();
 }
 function setStock(id, field, v) {
   const s = store.stocks.find(x => x.id === id);
   if (!s) return;
   if (field === 'name') { const n = String(v).trim(); if (n) s.name = n; }
-  else { const a = Math.round(Number(v)); if (isFinite(a)) s.amount = a; }
+  else { const a = Math.round(Number(v)); if (isFinite(a)) { s.amount = a; store.sec.valueDate = todayIso(); } }
   save(); render();
 }
 function delStock(id) {
   if (!confirm('この行を削除しますか？')) return;
   store.stocks = store.stocks.filter(x => x.id !== id);
+  store.sec.valueDate = todayIso();
   save(); render();
 }
 function chRep(n) {
