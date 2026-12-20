@@ -47,7 +47,7 @@ const bootstrap = `(function(){ 'use strict';\n` + appJs + `
   renameCat, reorderCats, addCat, addRec, toggleRec, delRec, normalize, cloudRestore,
   addStock, setStock, delStock, openRecEdit, cancelRecEdit, setRecDraft, clearRecDraftEnd, saveRecEdit,
   openBudgetEdit, closeBudgetEdit, chBudEditYm, setBudDraftTotal, setBudDraftCat, saveBudgetEdit, budgetForYm,
-  applyRecurring, buildCsv, catsOf, inputCatsOf, sumBy, entriesOfYm, shiftYm, clampDateInYm, todayIso, cloudBackup, save, toggleLegacyView, ymInView, setSecOpening,
+  applyRecurring, buildCsv, catsOf, inputCatsOf, sumBy, entriesOfYm, shiftYm, clampDateInYm, todayIso, cloudBackup, save, toggleLegacyView, ymInView, setSecOpening, fmtNumInput, numVal,
 };})()`;
 eval(bootstrap);
 const A = globalThis.__api;
@@ -1043,6 +1043,35 @@ console.log('OK カレンダー由来の編集は更新/取消後にカレンダ
       A.store = savedS;
     }
     console.log('OK 証券口座（既存記録の移行・期首＋入金−出金・評価額・損益・ボーナス扱い維持）');
+
+    // 29) 金額の入力欄: スピン矢印なし（type=number不使用）・入力中に3桁カンマ・カンマ付きでも正しく保存
+    {
+      assert(!/type="number"/.test(html.replace(/\/\*[\s\S]*?\*\//g, '')), 'type="number"の入力欄を使わない（矢印を出さない）');
+      const el = { value: '1234567', selectionStart: 7, setSelectionRange(a) { this.caret = a; } };
+      A.fmtNumInput(el);
+      assert.strictEqual(el.value, '1,234,567', '入力中に3桁カンマ区切り');
+      assert.strictEqual(el.caret, 9, 'カーソルは末尾のまま');
+      const mid = { value: '1,2034,567', selectionStart: 4, setSelectionRange(a) { this.caret = a; } };  // 途中に0を挿入
+      A.fmtNumInput(mid);
+      assert.strictEqual(mid.value, '12,034,567', '途中の数字を足しても整形');
+      assert.strictEqual(mid.caret, 4, 'カーソルは挿入した数字の直後（12,0|034,567）');
+      const junk = { value: 'a00,5', selectionStart: 5, setSelectionRange() {} };
+      A.fmtNumInput(junk);
+      assert.strictEqual(junk.value, '5', '数字以外と先頭0を除去');
+      assert.strictEqual(A.numVal('251,650'), 251650, 'カンマ付きを数値化');
+      const savedS = A.store;
+      A.store = A.normalize(JSON.parse(JSON.stringify(savedS)));
+      A.go('report');
+      A.setSecOpening('251,650');
+      assert.strictEqual(A.store.sec.opening, 251650, 'カンマ付きで元本を保存');
+      assert(elements.main.innerHTML.includes('value="251,650"'), '保存後もカンマ付きで表示');
+      elements.stockName.value = 'テスト株'; elements.stockAmount.value = '1,000,000'; A.addStock();
+      assert.strictEqual(A.store.stocks[A.store.stocks.length - 1].amount, 1000000, 'カンマ付きで評価額を追加');
+      A.setStock(A.store.stocks[A.store.stocks.length - 1].id, 'amount', '2,500');
+      assert.strictEqual(A.store.stocks[A.store.stocks.length - 1].amount, 2500, 'カンマ付きで評価額を編集');
+      A.store = savedS;
+    }
+    console.log('OK 金額入力欄（矢印なし・3桁カンマ・カンマ付きの保存）');
   }
 
   console.log('\n=== 全項目 PASS ===');

@@ -486,6 +486,25 @@ function daysInYm(ym) { const [y, m] = ym.split('-').map(Number); return new Dat
 function clampDateInYm(ym, day) { return ym + '-' + String(Math.min(day, daysInYm(ym))).padStart(2, '0'); }
 function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 function yen(n) { return '¥' + Number(n).toLocaleString('ja-JP'); }
+/* ---- 金額の入力欄（入力タブのテンキー以外すべて） ----
+   type="number" はスピン矢印が出てカンマも入れられないため、text＋数字キーボードにして、入力中に3桁カンマ区切りで表示する。
+   読み取りは numVal()（カンマ等を除いて数値化）を必ず通すこと */
+const NUM_ATTRS = 'type="text" inputmode="numeric" autocomplete="off" oninput="fmtNumInput(this)"';
+function numVal(v) { return Math.round(Number(String(v == null ? '' : v).replace(/[^\d]/g, '')) || 0); }
+function fmtNum(n) { return (n === '' || n == null) ? '' : Number(n).toLocaleString('ja-JP'); }
+function fmtNumInput(el) {
+  const raw = el.value;
+  const caret = typeof el.selectionStart === 'number' ? el.selectionStart : raw.length;
+  const digitsBefore = raw.slice(0, caret).replace(/[^\d]/g, '').length;
+  const d = raw.replace(/[^\d]/g, '').replace(/^0+(?=\d)/, '');
+  const out = d ? Number(d).toLocaleString('ja-JP') : '';
+  if (out === raw) return;
+  el.value = out;
+  // カーソルは「同じ桁数の数字の後ろ」に戻す（途中の数字を直してもカーソルが末尾へ飛ばないように）
+  let pos = 0, cnt = 0;
+  while (pos < out.length && cnt < digitsBefore) { if (/\d/.test(out[pos])) cnt++; pos++; }
+  try { if (el.setSelectionRange) el.setSelectionRange(pos, pos); } catch (e) {}
+}
 
 /* ---- 2025年以前データ参照モード ----
    2025年までの記録は付け方が粗いので、通常は2026年以降だけを表示する（全タブ共通）。
@@ -1067,37 +1086,37 @@ function stocksHtml() {
   const line = (label, v, cls) => `<div class="rep-row"><span>${label}</span><span class="amt ${cls || ''}">${v}</span></div>`;
   return `<h2 class="repblock-h">証券口座</h2>
   <div class="card">
-    <div class="rep-row"><span>2026年1月1日時点の残高</span>
-      <input type="number" class="stamt" inputmode="numeric" style="margin-left:auto" value="${f.opening}" onchange="setSecOpening(this.value)"></div>
+    <div class="rep-row"><span>2025年までに入れていた元本</span>
+      <input ${NUM_ATTRS} class="stamt" style="margin-left:auto" value="${fmtNum(f.opening)}" onchange="setSecOpening(this.value)"></div>
     ${line('＋入金（2026年〜今日）', '+' + yen(f.inn))}
     ${line('−出金（2026年〜今日）', '-' + yen(f.out))}
     ${line('＝記録上の残高', yen(f.book))}
     <div class="catsec">評価額（証券アプリの金額を書き写す）${store.sec.valueDate ? `　更新: ${store.sec.valueDate}` : ''}</div>` +
     store.stocks.map(s => `<div class="exrow">
       <input type="text" class="nm" value="${esc(s.name)}" placeholder="名称" onchange="setStock('${s.id}', 'name', this.value)">
-      <input type="number" class="stamt" inputmode="numeric" value="${Number(s.amount) || 0}" onchange="setStock('${s.id}', 'amount', this.value)">
+      <input ${NUM_ATTRS} class="stamt" value="${fmtNum(Number(s.amount) || 0)}" onchange="setStock('${s.id}', 'amount', this.value)">
       <button class="danger" onclick="delStock('${s.id}')">削除</button>
     </div>`).join('') + `
     <div class="addrow">
       <input type="text" id="stockName" placeholder="名称（NISA・コカ・コーラ など）" style="flex:1">
-      <input type="number" id="stockAmount" inputmode="numeric" placeholder="評価額" style="width:110px">
+      <input ${NUM_ATTRS} id="stockAmount" placeholder="評価額" style="width:110px">
       <button class="primary" onclick="addStock()">追加</button>
     </div>
     <div class="stocktotal"><span>評価額 合計</span><b class="num">${yen(f.value)}</b></div>
     <div class="stocktotal"><span>損益（評価額−記録上の残高）</span><b class="num ${f.pl < 0 ? 'amt-exp' : 'amt-inc'}">${sy(f.pl)}</b></div>
-    <div class="hint">入金・出金は「証券口座へ入金」「証券口座から出金」カテゴリの記録を自動で集計します（月間/年間の切替に関係なく2026年1月1日からの累計）。解約・売却したときは受け取った金額をそのまま「証券口座から出金」で付ければ、利益・損失は上の損益に自動で含まれます。損益が証券アプリの損益と大きく違うときは、入金・出金の記録漏れの可能性があります。</div>
+    <div class="hint">「2025年までに入れていた元本」は2026年より前に証券口座へ入れたお金（取得額ベース）。こうすると損益が証券アプリの評価損益と同じ基準になります。入金・出金は「証券口座へ入金」「証券口座から出金」カテゴリの記録を自動で集計します（月間/年間の切替に関係なく2026年1月1日からの累計）。解約・売却したときは受け取った金額をそのまま「証券口座から出金」で付ければ、利益・損失は上の損益に自動で含まれます。損益が証券アプリの損益と大きく違うときは、入金・出金の記録漏れの可能性があります。</div>
   </div>`;
 }
 function setSecOpening(v) {
-  const a = Math.round(Number(v));
-  if (!isFinite(a)) return;
+  const a = numVal(v);
   store.sec.opening = a;
   save(); render();
 }
 function addStock() {
   const name = document.getElementById('stockName').value.trim();
-  const amount = Math.round(Number(document.getElementById('stockAmount').value));
-  if (!name || !isFinite(amount)) { alert('名称と金額を入力してください'); return; }
+  const rawAmt = document.getElementById('stockAmount').value;
+  const amount = numVal(rawAmt);
+  if (!name || !/\d/.test(rawAmt)) { alert('名称と金額を入力してください'); return; }
   store.stocks.push({ id: newId('s'), name, amount });
   store.sec.valueDate = todayIso();
   save(); render();
@@ -1106,7 +1125,7 @@ function setStock(id, field, v) {
   const s = store.stocks.find(x => x.id === id);
   if (!s) return;
   if (field === 'name') { const n = String(v).trim(); if (n) s.name = n; }
-  else { const a = Math.round(Number(v)); if (isFinite(a)) { s.amount = a; store.sec.valueDate = todayIso(); } }
+  else if (/\d/.test(String(v))) { s.amount = numVal(v); store.sec.valueDate = todayIso(); }
   save(); render();
 }
 function delStock(id) {
@@ -1233,14 +1252,14 @@ function renderBudgetEdit(main) {
     </div>
     <div class="budrow-edit">
       <span class="cname"><b>予算合計</b></span>
-      <input type="number" inputmode="numeric" placeholder="未設定" value="${d.total || ''}" onchange="setBudDraftTotal(this.value)">
+      <input ${NUM_ATTRS} placeholder="未設定" value="${fmtNum(d.total || '')}" onchange="setBudDraftTotal(this.value)">
     </div>
     <div class="hint">予算合計が未設定のときは、カテゴリー予算の合計（現在 ${yen(catTotal)}）を予算合計として表示します。</div>
   </div>
   <div class="card">` +
     cats.map(c => `<div class="budrow-edit">
       <span class="eicon">${esc(c.icon || '')}</span><span class="cname">${esc(c.name)}</span>
-      <input type="number" inputmode="numeric" placeholder="未設定" value="${d.cats[c.id] || ''}" onchange="setBudDraftCat('${c.id}', this.value)">
+      <input ${NUM_ATTRS} placeholder="未設定" value="${fmtNum(d.cats[c.id] || '')}" onchange="setBudDraftCat('${c.id}', this.value)">
     </div>`).join('') + `
     <div class="hint">保存すると${ymLabel(ym)}から先の月に適用されます。先の月で別の予算を保存した場合は、その月からはそちらが優先されます。</div>
   </div>`;
@@ -1265,12 +1284,12 @@ function closeBudgetEdit() {
   state.budEdit = null; state.budDraft = null; state.budDirty = false; render();
 }
 function setBudDraftTotal(v) {
-  const n = Math.round(Number(v));
+  const n = numVal(v);
   state.budDraft.total = (Number.isFinite(n) && n > 0) ? n : 0;
   state.budDirty = true;
 }
 function setBudDraftCat(id, v) {
-  const n = Math.round(Number(v));
+  const n = numVal(v);
   if (Number.isFinite(n) && n > 0) state.budDraft.cats[id] = n;
   else delete state.budDraft.cats[id];
   state.budDirty = true;
@@ -1344,7 +1363,7 @@ function renderSettings(main) {
     }).join('') : '<div class="empty">未登録。家賃・サブスク・給料などを登録すると毎月自動で記録されます</div>') + `
     <div class="addrow">
       <select id="recCat">${recCatOptions(null)}</select>
-      <input type="number" id="recAmount" inputmode="numeric" placeholder="金額" style="width:90px">
+      <input ${NUM_ATTRS} id="recAmount" placeholder="金額" style="width:90px">
       <label class="hint" style="margin:0">毎月 <select id="recDayIn">${recDayOptions(Number(todayIso().slice(8, 10)))}</select></label>
     </div>
     <div class="addrow" style="align-items:center">
@@ -1474,7 +1493,7 @@ function addCat() {
 }
 function addRec() {
   const catId = document.getElementById('recCat').value;
-  const amount = Math.round(Number(document.getElementById('recAmount').value));
+  const amount = numVal(document.getElementById('recAmount').value);
   const startDate = document.getElementById('recStart').value;
   const endDate = document.getElementById('recEnd').value || null;
   const memo = document.getElementById('recMemo').value.trim();
@@ -1522,7 +1541,7 @@ function recEditHtml(r) {
   return `<div class="recedit">
     <div class="addrow" style="margin-top:0">
       <select onchange="setRecDraft('catId', this.value)">${recCatOptions(d.catId)}</select>
-      <input type="number" inputmode="numeric" value="${esc(d.amount)}" placeholder="金額" style="width:100px" onchange="setRecDraft('amount', this.value)">
+      <input ${NUM_ATTRS} value="${esc(fmtNum(d.amount === '' ? '' : numVal(d.amount)))}" placeholder="金額" style="width:100px" onchange="setRecDraft('amount', this.value)">
     </div>
     <div class="addrow">
       <input type="text" value="${esc(d.memo)}" placeholder="タイトル（家賃 など）" style="flex:1" onchange="setRecDraft('memo', this.value)">
@@ -1551,7 +1570,7 @@ function saveRecEdit() {
   const r = store.recurring.find(x => x.id === id);
   const d = state.recDraft;
   if (!r || !d) return;
-  const amount = Math.round(Number(d.amount));
+  const amount = numVal(d.amount);
   const start = d.startDate;
   const end = d.endDate || null;
   const day = validDay(d.day);
