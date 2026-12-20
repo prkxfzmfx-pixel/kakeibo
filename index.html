@@ -1052,7 +1052,7 @@ function renderReport(main) {
 }
 // 合計: 通常の収支＋ボーナスの収支＋証券口座の評価額。通常・ボーナスは表示中の期間、証券口座は期間に関係なく同じ値
 function grandTotalHtml(normalAll, bonusAll) {
-  const n = sumBy(normalAll).net, b = sumBy(bonusAll).net, s = legacyView ? 0 : stocksTotal();
+  const n = sumBy(normalAll).net, b = sumBy(bonusAll).net, s = legacyView ? 0 : stocksTotal() + secPending();
   // 証券口座は評価額（現在の時価）。入金はボーナス等の支出として既に引かれているので、資産として足し戻す形になる
   const t = n + b + s;
   const sy = v => `${v < 0 ? '-' : '+'}${yen(Math.abs(v))}`;
@@ -1067,6 +1067,19 @@ function grandTotalHtml(normalAll, bonusAll) {
 // 評価額は証券アプリの金額を銘柄・口座ごとに書き写す（stocksの各行）。損益＝評価額−記録上の残高
 // （解約時の利益・損失は受取額をそのまま「証券口座から出金」に付ければ、この差に自動で含まれる）
 function stocksTotal() { return store.stocks.reduce((a, s) => a + (Number(s.amount) || 0), 0); }
+// クレカ積立の未買付: 毎月9日にカード決済（＝家計簿の記録日）→ 翌月10〜13日に買付（SBI証券FAQ・JCB）。
+// 翌月14日になるまでは証券口座の評価額に入っていないので、記録から自動で求めて評価額に足す（集計開始日以降の記録のみ）
+function secPending() {
+  const today = todayIso();
+  let sum = 0;
+  for (const e of store.entries) {
+    if (e.date < SEC_START || e.date > today || !/積立/.test(e.memo || '')) continue;
+    const c = catById(e.catId);
+    if (!c || c.sec !== 'in') continue;
+    if (today < shiftYm(e.date.slice(0, 7), 1) + '-14') sum += e.amount;
+  }
+  return sum;
+}
 function secFlows() {
   const today = todayIso();
   let inn = 0, out = 0;
@@ -1077,8 +1090,9 @@ function secFlows() {
     if (c.sec === 'in') inn += e.amount; else out += e.amount;
   }
   const book = store.sec.opening + inn - out;
-  const value = stocksTotal();
-  return { opening: store.sec.opening, inn, out, book, value, pl: value - book };
+  const pending = secPending();
+  const value = stocksTotal() + pending;
+  return { opening: store.sec.opening, inn, out, book, pending, value, pl: value - book };
 }
 function stocksHtml() {
   const f = secFlows();
@@ -1097,6 +1111,7 @@ function stocksHtml() {
       <input ${NUM_ATTRS} class="stamt" value="${fmtNum(Number(s.amount) || 0)}" onchange="setStock('${s.id}', 'amount', this.value)">
       <button class="danger" onclick="delStock('${s.id}')">削除</button>
     </div>`).join('') + `
+    ${f.pending ? `<div class="rep-row"><span>クレカ積立 未買付（自動）</span><span class="amt">${yen(f.pending)}</span></div>` : ''}
     <div class="addrow">
       <input type="text" id="stockName" placeholder="名称（NISA・コカ・コーラ など）" style="flex:1">
       <input ${NUM_ATTRS} id="stockAmount" placeholder="評価額" style="width:110px">
@@ -1104,7 +1119,7 @@ function stocksHtml() {
     </div>
     <div class="stocktotal"><span>評価額 合計</span><b class="num">${yen(f.value)}</b></div>
     <div class="stocktotal"><span>損益（評価額−記録上の残高）</span><b class="num ${f.pl < 0 ? 'amt-exp' : 'amt-inc'}">${sy(f.pl)}</b></div>
-    <div class="hint">「2025年までに入れていた元本」は2026年より前に証券口座へ入れたお金（取得額ベース）。こうすると損益が証券アプリの評価損益と同じ基準になります。入金・出金は「証券口座へ入金」「証券口座から出金」カテゴリの記録を自動で集計します（月間/年間の切替に関係なく2026年1月1日からの累計）。解約・売却したときは受け取った金額をそのまま「証券口座から出金」で付ければ、利益・損失は上の損益に自動で含まれます。損益が証券アプリの損益と大きく違うときは、入金・出金の記録漏れの可能性があります。</div>
+    <div class="hint">「2025年までに入れていた元本」は2026年より前に証券口座へ入れたお金（取得額ベース）。こうすると損益が証券アプリの評価損益と同じ基準になります。入金・出金は「証券口座へ入金」「証券口座から出金」カテゴリの記録を自動で集計します（月間/年間の切替に関係なく2026年1月1日からの累計）。毎月9日の積立は翌月14日まで「未買付（自動）」として評価額に足します（カード決済の翌月に買付されるため）。解約・売却したときは受け取った金額をそのまま「証券口座から出金」で付ければ、利益・損失は上の損益に自動で含まれます。損益が証券アプリの損益と大きく違うときは、入金・出金の記録漏れの可能性があります。</div>
   </div>`;
 }
 function setSecOpening(v) {

@@ -47,7 +47,7 @@ const bootstrap = `(function(){ 'use strict';\n` + appJs + `
   renameCat, reorderCats, addCat, addRec, toggleRec, delRec, normalize, cloudRestore,
   addStock, setStock, delStock, openRecEdit, cancelRecEdit, setRecDraft, clearRecDraftEnd, saveRecEdit,
   openBudgetEdit, closeBudgetEdit, chBudEditYm, setBudDraftTotal, setBudDraftCat, saveBudgetEdit, budgetForYm,
-  applyRecurring, buildCsv, catsOf, inputCatsOf, sumBy, entriesOfYm, shiftYm, clampDateInYm, todayIso, cloudBackup, save, toggleLegacyView, ymInView, setSecOpening, fmtNumInput, numVal,
+  applyRecurring, buildCsv, catsOf, inputCatsOf, sumBy, entriesOfYm, shiftYm, clampDateInYm, todayIso, cloudBackup, save, toggleLegacyView, ymInView, setSecOpening, fmtNumInput, numVal, secPending,
 };})()`;
 eval(bootstrap);
 const A = globalThis.__api;
@@ -1072,6 +1072,27 @@ console.log('OK カレンダー由来の編集は更新/取消後にカレンダ
       A.store = savedS;
     }
     console.log('OK 金額入力欄（矢印なし・3桁カンマ・カンマ付きの保存）');
+
+    // 30) クレカ積立の未買付（9日決済→翌月14日まで評価額に自動加算）
+    {
+      const savedS = A.store;
+      const add = (d, memo) => ({ id: 'p' + d + memo.length, date: d, catId: 'e_sec', amount: 100000, memo, isBonus: true });
+      const prev = A.shiftYm(ym, -1), prev2 = A.shiftYm(ym, -2);
+      A.store = A.normalize({ version: 1, categories: savedS.categories, budgets: {}, recurring: [], entries: [
+        add(prev2 + '-09', '新NISA積立'), add(prev + '-09', '新NISA積立'), add(ym + '-01', '株買うのにsbiに入れた'),
+      ], stocks: [] });
+      const day = Number(today.slice(8, 10));
+      // 先月9日分: 今月14日より前なら未買付。先々月分は買付済み。積立以外の入金（株用）は対象外
+      assert.strictEqual(A.secPending(), day < 14 ? 100000 : 0, '先月9日の積立は今月14日まで未買付');
+      A.store.entries.push(add(today, '新NISA積立'));
+      assert.strictEqual(A.secPending(), (day < 14 ? 100000 : 0) + 100000, '今月の積立は未買付に加算');
+      A.go('report');
+      assert(elements.main.innerHTML.includes('クレカ積立 未買付（自動）'), '未買付の行を表示');
+      A.store.entries = [add('2025-12-09', '新NISA積立')];
+      assert.strictEqual(A.secPending(), 0, '集計開始（2026年）より前の記録は対象外');
+      A.store = savedS;
+    }
+    console.log('OK クレカ積立の未買付（自動計算）');
   }
 
   console.log('\n=== 全項目 PASS ===');
