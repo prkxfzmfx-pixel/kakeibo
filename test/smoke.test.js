@@ -47,7 +47,7 @@ const bootstrap = `(function(){ 'use strict';\n` + appJs + `
   renameCat, reorderCats, addCat, addRec, toggleRec, delRec, normalize, cloudRestore,
   addStock, setStock, delStock, openRecEdit, cancelRecEdit, setRecDraft, clearRecDraftEnd, saveRecEdit,
   openBudgetEdit, closeBudgetEdit, chBudEditYm, setBudDraftTotal, setBudDraftCat, saveBudgetEdit, budgetForYm,
-  applyRecurring, buildCsv, catsOf, inputCatsOf, sumBy, entriesOfYm, shiftYm, clampDateInYm, todayIso, cloudBackup, save,
+  applyRecurring, buildCsv, catsOf, inputCatsOf, sumBy, entriesOfYm, shiftYm, clampDateInYm, todayIso, cloudBackup, save, toggleLegacyView, ymInView,
 };})()`;
 eval(bootstrap);
 const A = globalThis.__api;
@@ -288,8 +288,10 @@ assert(yearHtml.includes('月別内訳'), '月別内訳テーブル');
 assert(yearHtml.includes('合計'), '合計行');
 assert(yearHtml.includes('<svg'), '年間ドーナツ');
 A.chRep(-1);
-assert(elements.main.innerHTML.includes((Number(ym.slice(0, 4)) - 1) + '年'), '前年へ移動');
-A.chRep(1);
+// 通常モードは2026年以降のみ表示（2025年以前データ参照モード）。2026年中は前年へ行かない
+const prevY = Math.max(Number(ym.slice(0, 4)) - 1, 2026);
+assert(elements.main.innerHTML.includes(prevY + '年'), '前年へ移動（2026年より前へは行かない）');
+if (prevY !== Number(ym.slice(0, 4))) A.chRep(1);
 A.setRepMode('month');
 assert(!elements.main.innerHTML.includes('月別内訳'), '月間モードに月別内訳は出ない');
 assert(elements.main.innerHTML.includes('収支'), '月間モードのサマリカード');
@@ -925,6 +927,67 @@ console.log('OK カレンダー由来の編集は更新/取消後にカレンダ
       A.store = savedS;
     }
     console.log('OK レポートの年間初期値・合計ブロック');
+
+    // 27) 2025年以前データ参照モード（通常=2026年以降のみ／参照モード=2025年以前のみ。全タブ）
+    {
+      const savedS = A.store;
+      const cats = savedS.categories;
+      const foodC = cats.find(c => c.name === '食費');
+      A.store = A.normalize({ version: 1, categories: cats, budgets: {}, recurring: [],
+        entries: [
+          { id: 'o1', date: '2025-06-10', catId: foodC.id, amount: 11111 },
+          { id: 'o2', date: '2025-12-31', catId: foodC.id, amount: 22222 },
+          { id: 'n1', date: '2026-01-01', catId: foodC.id, amount: 50000 },
+          { id: 'n2', date: ym + '-01', catId: foodC.id, amount: 60000 },
+        ],
+        stocks: [{ id: 's1', name: 'NISA', amount: 500000 }] });
+      // 通常モード: 2025年は見えない・2026年1月より前へは移動しない
+      assert.strictEqual(A.entriesOfYm('2025-12').length, 0, '通常モードでは2025年の記録を出さない');
+      assert.strictEqual(A.entriesOfYm('2026-01').length, 1, '通常モードで2026年1月は出る');
+      A.go('cal'); A.state.calYm = '2026-01'; A.chCalYm(-1);
+      assert.strictEqual(A.state.calYm, '2026-01', 'カレンダーは2026年1月より前へ行かない');
+      A.go('budget'); A.state.budYm = '2026-01'; A.chBudYm(-1);
+      assert.strictEqual(A.state.budYm, '2026-01', '予算も2026年1月より前へ行かない');
+      A.go('report'); A.setRepMode('year'); A.state.repYear = 2026; A.chRep(-1);
+      assert.strictEqual(A.state.repYear, 2026, 'レポート年間は2025年へ行かない');
+      assert(!elements.main.innerHTML.includes('33,333') && elements.main.innerHTML.includes('110,000'), '通常モードのレポートは2026年分のみ（5万+6万）');
+      assert(!elements.main.innerHTML.includes('legacy-banner'), '通常モードは帯なし');
+      A.go('settings');
+      assert(elements.main.innerHTML.includes('>2025年以前データ参照モード</button>'), '通常時のボタン名');
+      // 参照モードへ
+      A.toggleLegacyView();
+      assert.strictEqual(lsData['kakeibo.legacyView'], '1', 'モードは端末に保存');
+      assert(elements.main.innerHTML.includes('>2025年以前データ参照モード解除</button>'), '参照モード時のボタン名');
+      assert.strictEqual(A.state.calYm, '2025-12', '参照モードは2025年12月から表示');
+      assert.strictEqual(A.state.repYear, 2025, 'レポートも2025年');
+      assert.strictEqual(A.entriesOfYm(ym).length, 0, '参照モードでは2026年以降を出さない');
+      assert.strictEqual(A.entriesOfYm('2025-12').length, 1, '参照モードで2025年12月は出る');
+      for (const t of ['input', 'cal', 'report', 'budget', 'settings']) {
+        A.go(t);
+        assert(elements.main.innerHTML.includes('legacy-banner'), t + ' タブに参照モードの帯');
+      }
+      A.go('report');
+      const h = elements.main.innerHTML;
+      assert(h.includes('33,333') && !h.includes('110,000') && !h.includes('60,000'), '参照モードのレポートは2025年分のみ（11,111+22,222）');
+      assert(!h.includes('>株式・NISA</h2>') && !h.includes('500,000'), '参照モードでは株式・NISA（現在の参考金額）を出さない');
+      A.chRep(1);
+      assert.strictEqual(A.state.repYear, 2025, '参照モードでは2026年へ行かない');
+      A.go('cal'); A.chCalYm(1);
+      assert.strictEqual(A.state.calYm, '2025-12', '参照モードのカレンダーは2026年へ行かない');
+      A.go('input');
+      assert(elements.main.innerHTML.includes('新規入力できません'), '参照モード中は新規入力不可');
+      A.openEntry('o2');
+      assert(elements.main.innerHTML.includes('記録を編集中'), '参照モードでも既存記録の修正は可');
+      A.cancelEdit();
+      // 解除
+      A.go('settings'); A.toggleLegacyView();
+      assert(!('kakeibo.legacyView' in lsData), '解除で設定を削除');
+      assert(elements.main.innerHTML.includes('>2025年以前データ参照モード</button>') && !elements.main.innerHTML.includes('legacy-banner'), '解除で通常表示');
+      assert.strictEqual(A.state.calYm, ym, '解除で今月に戻る');
+      assert.strictEqual(A.store.entries.length, 4, 'モード切替で記録は消えない');
+      A.store = savedS;
+    }
+    console.log('OK 2025年以前データ参照モード（全タブ切替・期間制限・新規入力不可・解除）');
   }
 
   console.log('\n=== 全項目 PASS ===');

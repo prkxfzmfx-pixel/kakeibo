@@ -295,6 +295,9 @@ table.cal td .ci { color: var(--inc); }
 .recedit { padding: 10px; margin: 6px 0; border: 1px solid var(--accent); border-radius: 10px; }
 .recrow button { padding: 6px 8px; font-size: 13px; flex-shrink: 0; }
 .recbonus { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--ink-2); margin-top: 2px; }
+/* 2025年以前データ参照モードの帯（全タブ上部） */
+.legacy-banner { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; font-weight: 600; color: var(--accent); border: 1px solid var(--accent); border-radius: 10px; padding: 6px 10px; margin-bottom: 10px; flex-shrink: 0; }
+.legacy-banner button { padding: 4px 10px; font-size: 12px; }
 /* レポートの株式・NISA（参考金額メモ） */
 .stocktotal { display: flex; justify-content: space-between; align-items: baseline; padding: 4px 2px 8px; font-size: 14px; color: var(--ink-2); }
 .stocktotal b { font-size: 20px; }
@@ -450,7 +453,38 @@ function clampDateInYm(ym, day) { return ym + '-' + String(Math.min(day, daysInY
 function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 function yen(n) { return '¥' + Number(n).toLocaleString('ja-JP'); }
 
-function entriesOfYm(ym) { return store.entries.filter(e => e.date.startsWith(ym)); }
+/* ---- 2025年以前データ参照モード ----
+   2025年までの記録は付け方が粗いので、通常は2026年以降だけを表示する（全タブ共通）。
+   設定タブのボタンで「2025年以前のみ表示」に切り替えられる。端末ごとの表示設定（localStorage・同期しない）。
+   データ自体は消さない／分けない（エクスポート・バックアップは全期間） */
+const LEGACY_VIEW_KEY = 'kakeibo.legacyView';
+const ERA_START = '2026-01';   // 通常モードの最初の月
+let legacyView = false;
+try { legacyView = localStorage.getItem(LEGACY_VIEW_KEY) === '1'; } catch (e) {}
+function ymInView(ym) { return legacyView ? ym < ERA_START : ym >= ERA_START; }
+function inView(e) { return ymInView(e.date.slice(0, 7)); }
+// 表示範囲外の月を、範囲内の最も近い月に寄せる
+function clampYm(ym) { return ymInView(ym) ? ym : (legacyView ? '2025-12' : ERA_START); }
+function shiftYmInView(ym, n) { const v = shiftYm(ym, n); return ymInView(v) ? v : ym; }
+function viewStartState() {
+  const today = todayIso();
+  const ym = legacyView ? '2025-12' : today.slice(0, 7);
+  state.calYm = ym; state.budYm = ym; state.repYm = ym;
+  state.calSel = legacyView ? '2025-12-31' : today;
+  state.repYear = Number(ym.slice(0, 4));
+}
+function toggleLegacyView() {
+  legacyView = !legacyView;
+  try { if (legacyView) localStorage.setItem(LEGACY_VIEW_KEY, '1'); else localStorage.removeItem(LEGACY_VIEW_KEY); } catch (e) {}
+  resetInput();
+  state.budEdit = null; state.budDraft = null; state.budDirty = false;
+  viewStartState();
+  render();
+}
+function legacyBannerHtml() {
+  return legacyView ? `<div class="legacy-banner">2025年以前データ参照モード中<button onclick="toggleLegacyView()">解除</button></div>` : '';
+}
+function entriesOfYm(ym) { return store.entries.filter(e => e.date.startsWith(ym) && inView(e)); }
 function kindOf(e) { const c = catById(e.catId); return c ? c.kind : 'exp'; }
 function sumBy(entries) {
   let exp = 0, inc = 0;
@@ -546,7 +580,8 @@ const state = {
   setKind: 'exp',        // 設定画面のカテゴリタブ
   recEdit: null,         // 編集中の固定費id（null=編集なし）
   recDraft: null,        // 固定費編集の下書き
-};
+};if (legacyView) viewStartState();   // 参照モードのまま起動したら2025年12月から表示
+
 
 /* ================= ナビ ================= */
 const TABS = [
@@ -587,12 +622,20 @@ function render() {
   else if (state.tab === 'report') renderReport(main);
   else if (state.tab === 'budget') renderBudget(main);
   else renderSettings(main);
+  if (legacyView) main.innerHTML = legacyBannerHtml() + main.innerHTML;
 }
 
 /* ================= 入力 ================= */
 function renderInput(main) {
   const cats = inputCatsOf(state.kind).slice();
   const editing = state.editId != null;
+  // 参照モードでは新規入力しない（今日の日付で入れると表示範囲外に消えて見えるため）。カレンダーからの既存記録の修正は可
+  if (legacyView && !editing) {
+    document.getElementById('padhost').innerHTML = '';
+    main.innerHTML = `<h1>入力</h1><div class="card"><div class="empty">2025年以前データ参照モード中は新規入力できません。<br>記録の修正はカレンダーの明細をタップしてください。</div>
+      <button class="primary" style="width:100%;margin-top:8px" onclick="toggleLegacyView()">参照モードを解除して入力する</button></div>`;
+    return;
+  }
   const kindLabel = state.kind === 'exp' ? '支出' : '収入';
   // 入力タブ非表示のカテゴリでも、既存記録の編集中はタイルを出す（固定費で記帳した記録の修正用）
   if (editing && state.selCat) {
@@ -828,7 +871,7 @@ function renderCal(main) {
   </div>
   ${listHtml}</div>`;
 }
-function chCalYm(n) { state.calYm = shiftYm(state.calYm, n); render(); }
+function chCalYm(n) { state.calYm = shiftYmInView(state.calYm, n); render(); }
 // シングルタップ: 日を選択して下部明細の該当日へスクロール / ダブルタップ: その日をプリセットして入力タブへ
 let calTapIso = null, calTapAt = 0;
 function calSelect(iso) {
@@ -921,7 +964,7 @@ function renderReport(main) {
   const kind = state.repKind;
   const prefix = mode === 'month' ? state.repYm : state.repYear + '-';
   const label = mode === 'month' ? ymLabel(state.repYm) : state.repYear + '年';
-  const entriesAll = store.entries.filter(e => e.date.startsWith(prefix));
+  const entriesAll = store.entries.filter(e => e.date.startsWith(prefix) && inView(e));
   const normalAll = entriesAll.filter(e => !e.isBonus);
   const bonusAll = entriesAll.filter(e => e.isBonus);
 
@@ -950,20 +993,20 @@ function renderReport(main) {
     html += `<h2 class="repblock-h">ボーナス</h2>
   <div class="card">${reportUnitHtml(bonusAll, kind, mode)}</div>`;
   }
-  html += stocksHtml();
+  if (!legacyView) html += stocksHtml();   // 株式・NISAは現在の参考金額なので通常モードだけ
 
   main.innerHTML = html;
 }
 // 合計: 通常の収支＋ボーナスの収支＋株式・NISAの合計。通常・ボーナスは表示中の期間、株式・NISAは期間に関係なく同じ値
 function grandTotalHtml(normalAll, bonusAll) {
-  const n = sumBy(normalAll).net, b = sumBy(bonusAll).net, s = stocksTotal();
+  const n = sumBy(normalAll).net, b = sumBy(bonusAll).net, s = legacyView ? 0 : stocksTotal();
   const t = n + b + s;
   const sy = v => `${v < 0 ? '-' : '+'}${yen(Math.abs(v))}`;
   const row = (label, v) => `<div class="rep-row"><span>${label}</span><span class="amt ${v < 0 ? 'amt-exp' : 'amt-inc'}">${sy(v)}</span></div>`;
   return `<h2 class="repblock-h">合計</h2>
   <div class="card">
     <div class="stocktotal"><span>合計</span><b class="num ${t < 0 ? 'amt-exp' : 'amt-inc'}">${sy(t)}</b></div>
-    ${row('通常（収支）', n)}${row('ボーナス（収支）', b)}${row('株式・NISA', s)}
+    ${row('通常（収支）', n)}${row('ボーナス（収支）', b)}${legacyView ? '' : row('株式・NISA', s)}
   </div>`;
 }
 // 株式・NISA: 名称と参考金額を1行ずつ書くだけのメモ。取引・期間（月/年）とは無関係で、合計だけを＋表示する
@@ -1006,8 +1049,8 @@ function delStock(id) {
   save(); render();
 }
 function chRep(n) {
-  if (state.repMode === 'month') state.repYm = shiftYm(state.repYm, n);
-  else state.repYear += n;
+  if (state.repMode === 'month') state.repYm = shiftYmInView(state.repYm, n);
+  else if (ymInView((state.repYear + n) + '-01')) state.repYear += n;
   render();
 }
 function setRepMode(m) { state.repMode = m; render(); }
@@ -1101,7 +1144,7 @@ function renderBudget(main) {
     <div class="hint">「予算を設定」から月ごと・カテゴリごとに変更できます。保存した予算はその月から先の月にも引き継がれます。</div>
   </div>`;
 }
-function chBudYm(n) { state.budYm = shiftYm(state.budYm, n); render(); }
+function chBudYm(n) { state.budYm = shiftYmInView(state.budYm, n); render(); }
 
 /* ---- 予算編集ビュー（予算タブ内。月送り＋予算合計＋カテゴリ別を編集して保存） ---- */
 function renderBudgetEdit(main) {
@@ -1144,8 +1187,11 @@ function loadBudDraft(ym) {
 }
 function openBudgetEdit() { loadBudDraft(state.budYm); render(); }
 function chBudEditYm(n) {
+  if (!ymInView(shiftYm(state.budEdit, n))) return;
   if (state.budDirty && !confirm('保存していない変更があります。破棄して月を移動しますか？')) return;
-  loadBudDraft(shiftYm(state.budEdit, n)); render();
+  const ym = shiftYmInView(state.budEdit, n);
+  if (ym === state.budEdit) return;
+  loadBudDraft(ym); render();
 }
 function closeBudgetEdit() {
   if (state.budDirty && !confirm('保存していない変更を破棄しますか？')) return;
@@ -1249,6 +1295,12 @@ function renderSettings(main) {
   <h2>クラウド自動バックアップ</h2>
   <div class="card setting-actions">
     ${cloudSettingsHtml()}
+  </div>
+
+  <h2>表示する期間</h2>
+  <div class="card setting-actions">
+    <button class="${legacyView ? 'primary' : ''}" onclick="toggleLegacyView()">${legacyView ? '2025年以前データ参照モード解除' : '2025年以前データ参照モード'}</button>
+    <div class="hint">${legacyView ? '現在は2025年以前の記録だけを全タブで表示しています（新規入力は不可）。解除すると2026年以降の記録だけの通常表示に戻ります。' : '通常は2026年以降の記録だけを全タブで表示しています。押すと2025年以前の記録だけの表示に切り替わります。'}記録そのものは消えず、エクスポート・バックアップには全期間が含まれます。この切り替えは端末ごとです。</div>
   </div>
 
   <h2>データ</h2>
