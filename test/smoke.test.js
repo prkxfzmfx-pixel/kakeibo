@@ -176,7 +176,7 @@ A.applyRecurring();
 assert.strictEqual(A.store.entries.length, before, '重複記帳なし');
 console.log('OK 固定記帳（当月分の即時記帳・重複防止）');
 
-// 10) 固定記帳: まだ来ていない日（今日+aの日）は記帳されない
+// 10) 固定記帳: 今月まだ来ていない日の分も、月に入った時点で記帳日の日付で記帳する（来月分はしない）
 const todayDay = Number(today.slice(8, 10));
 if (todayDay < 28) {
   elements.recCat.value = rent.id;
@@ -185,9 +185,15 @@ if (todayDay < 28) {
   elements.recEnd.value = '';
   elements.recMemo.value = '未来日テスト';
   A.addRec();
-  assert(!A.store.entries.some(e => e.memo === '未来日テスト'), '未来日は未記帳');
+  const fut = A.store.entries.filter(e => e.memo === '未来日テスト');
+  assert.strictEqual(fut.length, 1, '今月の未到来日の分も記帳する');
+  assert.strictEqual(fut[0].date, `${ym}-${String(todayDay + 1).padStart(2, '0')}`, '日付は記帳日（今日より後）');
+  A.applyRecurring();
+  assert.strictEqual(A.store.entries.filter(e => e.memo === '未来日テスト').length, 1, '重複記帳しない');
+  assert(!A.store.entries.some(e => e.memo === '未来日テスト' && e.date.slice(0, 7) > ym), '来月分は記帳しない');
   A.delRec(A.store.recurring[A.store.recurring.length - 1].id);
-  console.log('OK 固定記帳（未到来日は記帳しない）');
+  A.store.entries = A.store.entries.filter(e => e.memo !== '未来日テスト');
+  console.log('OK 固定記帳（今月分は月に入った時点で記帳日の日付で記帳）');
 } else {
   console.log('SKIP 未来日テスト（月末近く）');
 }

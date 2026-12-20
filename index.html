@@ -574,8 +574,10 @@ function twoRowSumHtml(entries) {
 // lastApplied=null なら開始月から。終了日を過ぎたら記帳しない
 // 毎月の記帳日。r.day（1〜31）を優先し、旧データは開始日の日を使う
 function recDay(r) { return validDay(r.day) || Number(r.startDate.slice(8, 10)); }
+// その月に入った時点で、その月の分を「毎月◯日」の日付（今日より後でも）で記帳する（2026-12-20 ユーザー指示。
+// 以前は記帳日が来てから記帳）。翌月以降の分は記帳しない
 function applyRecurring() {
-  const today = todayIso();
+  const curYm = todayIso().slice(0, 7);
   let added = 0;
   for (const r of store.recurring) {
     if (r.paused || !r.startDate) continue;
@@ -584,7 +586,7 @@ function applyRecurring() {
       const date = clampDateInYm(ym, recDay(r));
       if (date < r.startDate) { ym = shiftYm(ym, 1); continue; }
       if (r.endDate && date > r.endDate) break;
-      if (date > today) break;
+      if (ym > curYm) break;
       store.entries.push({ id: newId('n'), date, catId: r.catId, amount: r.amount, memo: r.memo || '', isBonus: !!r.isBonus, recId: r.id });
       r.lastApplied = ym;
       ym = shiftYm(ym, 1);
@@ -1390,7 +1392,7 @@ function renderSettings(main) {
       <input type="text" id="recMemo" placeholder="タイトル（家賃 など）" style="flex:1">
       <button class="primary" onclick="addRec()">追加</button>
     </div>
-    <div class="hint">開始日以降の「毎月◯日」に、当日以降アプリを開いたときに自動で記帳されます。終了日は空欄で無期限。登録済みの項目は「編集」で金額・日・期間などを変更できます。同じ名前で複数登録できるので、金額が変わるときは「今月までの終了日を入れた旧項目」と「来月からの新項目」に分けて登録してください。開始日が過去の場合は過去分もまとめて記帳。31日など存在しない日は月末扱い。</div>
+    <div class="hint">その月に入ってアプリを開いた時点で、その月の分を「毎月◯日」の日付でまとめて記帳します（来月分は来月に記帳）。終了日は空欄で無期限。登録済みの項目は「編集」で金額・日・期間などを変更できます。同じ名前で複数登録できるので、金額が変わるときは「今月までの終了日を入れた旧項目」と「来月からの新項目」に分けて登録してください。開始日が過去の場合は過去分もまとめて記帳。31日など存在しない日は月末扱い。</div>
   </div>
 
   <h2>クラウド自動バックアップ</h2>
@@ -1617,7 +1619,7 @@ function saveRecEdit() {
     const today = todayIso();
     for (let ym = start.slice(0, 7); ym <= oldStart.slice(0, 7); ym = shiftYm(ym, 1)) {
       const date = clampDateInYm(ym, recDay(r));
-      if (date < start || date >= oldStart || date > today || (end && date > end)) continue;
+      if (date < start || date >= oldStart || ym > today.slice(0, 7) || (end && date > end)) continue;
       if (store.entries.some(e => e.recId === id && e.date.startsWith(ym))) continue;
       store.entries.push({ id: newId('n'), date, catId: r.catId, amount: r.amount, memo: r.memo || '', isBonus: !!r.isBonus, recId: r.id });
     }
@@ -1626,7 +1628,7 @@ function saveRecEdit() {
   save(); render();
 }
 // 停止/再開。再開時は停止していた過去の月を遡って記帳しない（「停止」の意味どおり）。
-// 前月までを記帳済み扱いにし、今月分は日付が来ていれば記帳する
+// 前月までを記帳済み扱いにし、今月分は記帳する
 function toggleRec(id) {
   const r = store.recurring.find(x => x.id === id);
   if (!r) return;
